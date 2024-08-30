@@ -88,6 +88,9 @@
 #ifdef LAYER_LOCK_ENABLE
 #    include "process_layer_lock.h"
 #endif
+#ifdef KEY_CANCELLATION_ENABLE
+#    include "process_key_cancellation.h"
+#endif
 
 #ifndef NO_ACTION_ONESHOT
 #    include "process_oneshot.h"
@@ -439,6 +442,9 @@ bool process_record_quantum(keyrecord_t *record) {
 #endif
 #ifdef CONNECTION_ENABLE
             process_connection(keycode, record) &&
+#endif
+#ifdef KEY_CANCELLATION_ENABLE
+            process_key_cancellation(keycode, record) &&
 #endif
 #ifndef NO_ACTION_ONESHOT
             process_oneshot(keycode, record) &&
