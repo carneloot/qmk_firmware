@@ -1,53 +1,33 @@
 #pragma once
 
+#include "quantum.h"
+
+// Blinks one RGB Matrix LED a given number of times, as feedback for toggles.
 typedef struct {
-    uint8_t blinks;
-    bool light_state;
-    bool blinker_running;
+    uint8_t  led;
+    rgb_t    color;
+    uint16_t period; // ms the LED stays on, then off, in each blink
     uint16_t timer;
-    uint16_t period;
-    uint8_t key;
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-    uint8_t max_blinks;
+    uint8_t  phases_left; // on and off halves left; the LED is lit while even
 } blinker_t;
 
-#define CREATE_BLINKER(PERIOD, KEY, R, G, B) \
-  {                                          \
-    .blinks = 0,                             \
-    .light_state = false,                    \
-    .blinker_running = false,                \
-    .timer = 0,                              \
-    .period = PERIOD,                        \
-    .key = KEY,                              \
-    .r = R,                                  \
-    .g = G,                                  \
-    .b = B,                                  \
-    .max_blinks = 1                          \
-  }
-
-
-void blink_led(blinker_t *blinker) {
-    if (blinker->blinker_running) {
-        if (timer_elapsed(blinker->timer) > blinker->period) {
-            blinker->light_state = !blinker->light_state; blinker->timer = timer_read();
-            if (blinker->light_state) {
-                blinker->blinks++;
-            } else if (blinker->blinks >= blinker->max_blinks) {
-                blinker->blinker_running = false;
-            }
-        }
-
-        if (blinker->light_state) {
-            rgb_matrix_set_color(blinker->key, blinker->r, blinker->g, blinker->b);
-        }
-    }
+static inline void start_blinker(blinker_t *blinker, uint8_t blinks) {
+    blinker->phases_left = blinks * 2;
+    blinker->timer       = timer_read();
 }
 
-void start_blinker(blinker_t *blinker) {
-    blinker->blinks = 0;
-    blinker->timer = timer_read() - blinker->period;
-    blinker->light_state = false;
-    blinker->blinker_running = true;
+// Call on every frame. Returns whether the LED is lit.
+static inline bool blink_led(blinker_t *blinker) {
+    if (blinker->phases_left == 0) {
+        return false;
+    }
+    if (timer_elapsed(blinker->timer) >= blinker->period) {
+        blinker->phases_left--;
+        blinker->timer = timer_read();
+    }
+    if (blinker->phases_left % 2 == 1 || blinker->phases_left == 0) {
+        return false;
+    }
+    rgb_matrix_set_color(blinker->led, blinker->color.r, blinker->color.g, blinker->color.b);
+    return true;
 }

@@ -1,4 +1,5 @@
 #include QMK_KEYBOARD_H
+#include "version.h"
 #include "blinker.h"
 
 // clang-format off
@@ -112,19 +113,7 @@ uint8_t caps_lock_leds[] = {
 
 size_t caps_lock_leds_size = sizeof caps_lock_leds / sizeof caps_lock_leds[0];
 
-#define SOCD_BLINK_PERIOD 200
-#define SOCD_BLINK_KEY 66 // M
-#define SOCD_BLINK_R 0x00
-#define SOCD_BLINK_G 0x74
-#define SOCD_BLINK_B 0xff
-
-blinker_t socd_blinker = CREATE_BLINKER(
-    SOCD_BLINK_PERIOD,
-    SOCD_BLINK_KEY,
-    SOCD_BLINK_R,
-    SOCD_BLINK_G,
-    SOCD_BLINK_B
-);
+blinker_t socd_blinker = {.led = 66 /* M */, .color = {0x00, 0x74, 0xFF}, .period = 200};
 
 socd_cleaner_t socd_opposing_pairs[] = {
     {{KC_A, KC_D}, SOCD_CLEANER_LAST},
@@ -132,44 +121,62 @@ socd_cleaner_t socd_opposing_pairs[] = {
 
 #if defined(COMBO_ENABLE)
 
-#define COMBO_BLINK_PERIOD 200
-#define COMBO_BLINK_KEY 62 // C
-#define COMBO_BLINK_R 0x06
-#define COMBO_BLINK_G 0xA7
-#define COMBO_BLINK_B 0x04
-
-blinker_t combo_blinker = CREATE_BLINKER(
-    COMBO_BLINK_PERIOD,
-    COMBO_BLINK_KEY,
-    COMBO_BLINK_R,
-    COMBO_BLINK_G,
-    COMBO_BLINK_B
-);
+blinker_t combo_blinker = {.led = 62 /* C */, .color = {0x06, 0xA7, 0x04}, .period = 200};
 
 #endif
 
-bool rgb_matrix_indicators_user(void) {
+// Draws the indicators that should show even while RGB is off.
+// Returns whether any LED is lit.
+static bool draw_status_indicators(void) {
+    bool lit = false;
+
     if (host_keyboard_led_state().caps_lock) {
         uint8_t b = MAX_BRIGHTNESS;
         for (int i = 0; i < caps_lock_leds_size; i++) {
             rgb_matrix_set_color(caps_lock_leds[i], b, b, b);
         }
+        lit = true;
     }
 
+    // Drawn after Caps Lock, so it stays pink on the Win key when both are on.
     // Win key disabled = set light to on
     if (keymap_config.no_gui) {
         // #eb005a
         rgb_matrix_set_color(73, 0xEB, 0x00, 0x5A);
+        lit = true;
     }
 
-    blink_led(&socd_blinker);
-
-
+    lit |= blink_led(&socd_blinker);
 #if defined(COMBO_ENABLE)
-    blink_led(&combo_blinker);
+    lit |= blink_led(&combo_blinker);
 #endif
 
+    return lit;
+}
+
+bool rgb_matrix_indicators_user(void) {
+    draw_status_indicators();
     return true;
+}
+
+// RGB Matrix skips the indicator callbacks while it is off, so draw the status
+// indicators here and send them to the LEDs directly.
+void housekeeping_task_user(void) {
+    static bool     was_lit = false;
+    static uint16_t timer   = 0;
+
+    if (rgb_matrix_is_enabled() || rgb_matrix_get_suspend_state() || timer_elapsed(timer) < RGB_MATRIX_LED_FLUSH_LIMIT) {
+        return;
+    }
+    timer = timer_read();
+
+    rgb_matrix_set_color_all(0, 0, 0);
+    bool lit = draw_status_indicators();
+    // Flush once more after the last indicator ends, to turn its LED off.
+    if (lit || was_lit) {
+        rgb_matrix_update_pwm_buffers();
+    }
+    was_lit = lit;
 }
 
 #endif
@@ -177,13 +184,31 @@ bool rgb_matrix_indicators_user(void) {
 typedef union {
     uint32_t raw;
     struct {
-        bool socd_enabled : 1;
+        bool     socd_enabled : 1;
+        uint16_t build_id : 16; // build_id() of the firmware that last booted
     };
 } user_config_t;
+
+// Changes with every build, so the board can tell it was just flashed.
+static uint16_t build_id(void) {
+    uint16_t hash = 0;
+    for (const char *c = QMK_BUILDDATE; *c; c++) {
+        hash = hash * 31 + *c;
+    }
+    return hash;
+}
 
 void keyboard_post_init_user(void) {
     user_config_t user_config = {.raw = eeconfig_read_user()};
     socd_cleaner_enabled = user_config.socd_enabled;
+
+    // Start with RGB off after every flash. Settings survive flashing, so
+    // compare against the build that last booted.
+    if (user_config.build_id != build_id()) {
+        rgb_matrix_disable();
+        user_config.build_id = build_id();
+        eeconfig_update_user(user_config.raw);
+    }
 }
 
 // The SOCD module handles its keys before process_record_user and stops them
@@ -194,8 +219,7 @@ bool pre_process_record_user(uint16_t keycode, keyrecord_t *record) {
         user_config.socd_enabled = socd_cleaner_enabled;
         eeconfig_update_user(user_config.raw);
 
-        socd_blinker.max_blinks = socd_cleaner_enabled ? 2 : 1;
-        start_blinker(&socd_blinker);
+        start_blinker(&socd_blinker, socd_cleaner_enabled ? 2 : 1);
     }
     return true;
 }
@@ -204,11 +228,9 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
 #if defined(COMBO_ENABLE)
     if (!record->event.pressed) {
         if (keycode == QK_COMBO_TOGGLE) {
-            combo_blinker.max_blinks = is_combo_enabled() ? 2 : 1;
-            start_blinker(&combo_blinker);
+            start_blinker(&combo_blinker, is_combo_enabled() ? 2 : 1);
         } else if (keycode == UC_NEXT) {
-            combo_blinker.max_blinks = get_unicode_input_mode() == UNICODE_MODE_LINUX ? 1 : 2;
-            start_blinker(&combo_blinker);
+            start_blinker(&combo_blinker, get_unicode_input_mode() == UNICODE_MODE_LINUX ? 1 : 2);
         }
     }
 #endif
