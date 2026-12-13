@@ -24,7 +24,7 @@ bool key_cancellation_is_enabled(void) {
  */
 void key_cancellation_enable(void) {
     keymap_config.key_cancellation_enable = true;
-    eeconfig_update_keymap(keymap_config.raw);
+    eeconfig_update_keymap(&keymap_config);
 }
 
 /**
@@ -33,7 +33,7 @@ void key_cancellation_enable(void) {
  */
 void key_cancellation_disable(void) {
     keymap_config.key_cancellation_enable = false;
-    eeconfig_update_keymap(keymap_config.raw);
+    eeconfig_update_keymap(&keymap_config);
 }
 
 /**
@@ -42,7 +42,7 @@ void key_cancellation_disable(void) {
  */
 void key_cancellation_toggle(void) {
     keymap_config.key_cancellation_enable = !keymap_config.key_cancellation_enable;
-    eeconfig_update_keymap(keymap_config.raw);
+    eeconfig_update_keymap(&keymap_config);
 }
 
 /**
