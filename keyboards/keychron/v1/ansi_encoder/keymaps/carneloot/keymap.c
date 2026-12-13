@@ -67,7 +67,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,  UC_NEXT,  _______,  _______,    _______,  _______,            _______,
         RM_TOGG,  RM_NEXT,  RM_VALU,  RM_HUEU,  RM_SATU,  RM_SPDU,  _______,  _______,  _______,  _______,  _______,  _______,    _______,  _______,            KC_PGUP,
         KC_CAPS,  RM_PREV, RM_VALD,  RM_HUED,  RM_SATD,  RM_SPDD,  _______,  QK_BOOT,  _______,  _______,  _______,  _______,              _______,            KC_PGDN,
-        _______,            _______,  _______,  CM_TOGG,  _______,  _______,  NK_TOGG,  KX_CATG,  _______,  _______,  _______,              _______,  _______,
+        _______,            _______,  _______,  CM_TOGG,  _______,  _______,  NK_TOGG,  SOCDTOG,  _______,  _______,  _______,              _______,  _______,
         _______,  GU_TOGG,  _______,                                _______,                                _______,  _______,    _______,  _______,  _______,  _______),
 
     [GAMES] = LAYOUT_ansi_82(
@@ -83,7 +83,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,  _______,    _______,  _______,            _______,
         RM_TOGG,  RM_NEXT,  RM_VALU,  RM_HUEU,  RM_SATU,  RM_SPDU,  _______,  _______,  _______,  _______,  _______,  _______,    _______,  _______,            KC_PGUP,
         _______,  RM_PREV, RM_VALD,  RM_HUED,  RM_SATD,  RM_SPDD,  _______,  QK_BOOT,  _______,  _______,  _______,  _______,              _______,            KC_PGDN,
-        _______,            _______,  _______,  _______,  _______,  _______,  NK_TOGG,  KX_CATG,  _______,  _______,  _______,              _______,  _______,
+        _______,            _______,  _______,  _______,  _______,  _______,  NK_TOGG,  SOCDTOG,  _______,  _______,  _______,              _______,  _______,
         _______,  GU_TOGG,  _______,                                _______,                                _______,  _______,    _______,  _______,  _______,  _______),
 };
 
@@ -112,8 +112,6 @@ uint8_t caps_lock_leds[] = {
 
 size_t caps_lock_leds_size = sizeof caps_lock_leds / sizeof caps_lock_leds[0];
 
-#ifdef KEY_CANCELLATION_ENABLE
-
 #define SOCD_BLINK_PERIOD 200
 #define SOCD_BLINK_KEY 66 // M
 #define SOCD_BLINK_R 0x00
@@ -128,12 +126,9 @@ blinker_t socd_blinker = CREATE_BLINKER(
     SOCD_BLINK_B
 );
 
-const key_cancellation_t PROGMEM key_cancellation_list[] = {
-    [0] = {KC_D, KC_A, KX_KEEP_PRESSED},
-    [1] = {KC_A, KC_D, KX_KEEP_PRESSED}
+socd_cleaner_t socd_opposing_pairs[] = {
+    {{KC_A, KC_D}, SOCD_CLEANER_LAST},
 };
-
-#endif
 
 #if defined(COMBO_ENABLE)
 
@@ -167,9 +162,7 @@ bool rgb_matrix_indicators_user(void) {
         rgb_matrix_set_color(73, 0xEB, 0x00, 0x5A);
     }
 
-#ifdef KEY_CANCELLATION_ENABLE
     blink_led(&socd_blinker);
-#endif
 
 
 #if defined(COMBO_ENABLE)
@@ -181,14 +174,33 @@ bool rgb_matrix_indicators_user(void) {
 
 #endif
 
-bool process_record_user(uint16_t keycode, keyrecord_t *record) {
-#ifdef KEY_CANCELLATION_ENABLE
-    if (!record->event.pressed && keycode == QK_KEY_CANCELLATION_TOGGLE) {
-        socd_blinker.max_blinks = key_cancellation_is_enabled() ? 2 : 1;
+typedef union {
+    uint32_t raw;
+    struct {
+        bool socd_enabled : 1;
+    };
+} user_config_t;
+
+void keyboard_post_init_user(void) {
+    user_config_t user_config = {.raw = eeconfig_read_user()};
+    socd_cleaner_enabled = user_config.socd_enabled;
+}
+
+// The SOCD module handles its keys before process_record_user and stops them
+// there, so watch them here. On release, the module has already applied the press.
+bool pre_process_record_user(uint16_t keycode, keyrecord_t *record) {
+    if (!record->event.pressed && (keycode == SOCDON || keycode == SOCDOFF || keycode == SOCDTOG)) {
+        user_config_t user_config = {.raw = eeconfig_read_user()};
+        user_config.socd_enabled = socd_cleaner_enabled;
+        eeconfig_update_user(user_config.raw);
+
+        socd_blinker.max_blinks = socd_cleaner_enabled ? 2 : 1;
         start_blinker(&socd_blinker);
     }
-#endif
+    return true;
+}
 
+bool process_record_user(uint16_t keycode, keyrecord_t *record) {
 #if defined(COMBO_ENABLE)
     if (!record->event.pressed) {
         if (keycode == QK_COMBO_TOGGLE) {
